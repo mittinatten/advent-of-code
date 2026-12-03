@@ -33,14 +33,10 @@
 
 (: read-tree-map ((list-of string) --> . (tree-map)))
 (define (read-tree-map input)
-  (list->vector
-   (map
-    (lambda (row)
-      (list->vector
-       (map
-        (lambda (c) (equal? c #\#))
-        (string->list row))))
-    input)))
+  (let* ((tree? (lambda (c) (equal? c #\#)))
+         (rows (map string->list input))
+         (map-row (lambda (row) (list->vector (map tree? row)))))
+    (list->vector (map map-row rows))))
 
 (: tree-map-dimensions (tree-map --> . ((list fixnum fixnum))))
 (define (tree-map-dimensions tree-map)
@@ -96,21 +92,6 @@
     (apply + (map count positions))))
 
 
-(define sample-1 '("#...#" "....." "....." "....." "#...#"))
-(define sample-2 '("#.###" ".##.#" "##.##" ".#.#." ".##.#"))
-(define sample-3 '(".#..#" "....." "....." ".#..#" "....."))
-(define sample-4 '("#..#" ".##." ".##." "#..#"))
-(define sample-10 '("#####" "#####" "#####" "#####" "#####"))
-
-(define puzzle-input (read-tree-map (read-lines)))
-(define (get-answer-1) (count-all-squares puzzle-input))
-
-(newline)
-(display "Part 1: ")
-(display (get-answer-1))
-(newline)
-
-
 ;;; Tests ;;;
 (test #t (equal? (pos 1 2) (pos 1 2)))
 (test #f (equal? (pos 1 1) (pos 1 2)))
@@ -141,8 +122,24 @@
 (test 1 (count-squares-for-pos #(#(#t #t #t) #(#f #f #f) #(#t #t #t)) (pos 0 0)))
 (test 0 (count-squares-for-pos #(#(#t #t #t) #(#f #f #f) #(#f #t #t)) (pos 0 0)))
 
+(define sample-1 '("#...#" "....." "....." "....." "#...#"))
+(define sample-2 '("#.###" ".##.#" "##.##" ".#.#." ".##.#"))
+(define sample-3 '(".#..#" "....." "....." ".#..#" "....."))
+(define sample-4 '("#..#" ".##." ".##." "#..#"))
+(define sample-10 '("#####" "#####" "#####" "#####" "#####"))
+
 (test 1 (count-all-squares (read-tree-map sample-1)))
 (test 1 (count-all-squares (read-tree-map sample-2)))
 (test 1 (count-all-squares (read-tree-map sample-3)))
 (test 2 (count-all-squares (read-tree-map sample-4)))
 (test 30 (count-all-squares (read-tree-map sample-10)))
+
+
+;;; Puzzle ;;;
+(define puzzle-input (read-tree-map (read-lines)))
+(define (get-answer-1) (count-all-squares puzzle-input))
+
+(newline)
+(display "Part 1: ")
+(display (get-answer-1))
+(newline)
