@@ -1,4 +1,4 @@
-(import test srfi-1 (chicken io))
+(import test srfi-1 (chicken time) (chicken io))
 
 (define-record-type <position>
   (pos x y)
@@ -6,6 +6,7 @@
   (x pos-x)
   (y pos-y))
 
+;; helpers for debugging and tests
 (define-type position (struct position))
 (: position->string (position --> . (string)))
 (define (position->string pos)
@@ -13,7 +14,7 @@
 
 (: position->list (position --> . ((list-of integer))))
 (define (position->list pos)
-  (list (pos-x x) (pos-y y)))
+  (list (pos-x pos) (pos-y pos)))
 
 (: pos+ (position position --> . (position)))
 (define (pos+ p1 p2)
@@ -25,11 +26,12 @@
 
 (: tree-at (tree-map position --> . (boolean)))
 (define (tree-at? map pos)
-  (let ((x (pos-x pos)) (y (pos-y pos)))
-    (if (<= (vector-length map) y) #f
-        (let ((row (vector-ref map y)))
-          (if (<= (vector-length row) x) #f
-              (vector-ref row x))))))
+  (let ((x (pos-x pos)) (y (pos-y pos)) (dim (matrix-dimensions map)))
+    (cond ((or (< x 0) (< y 0)) #f)
+          ((<= (second dim) y) #f)
+          (else (let ((row (vector-ref map y)))
+                  (if (<= (first dim) x) #f
+                      (vector-ref row x)))))))
 
 (: read-tree-map ((list-of string) --> . (tree-map)))
 (define (read-tree-map input)
@@ -38,31 +40,37 @@
          (map-row (lambda (row) (list->vector (map tree? row)))))
     (list->vector (map map-row rows))))
 
-(: tree-map-dimensions (tree-map --> . ((list fixnum fixnum))))
-(define (tree-map-dimensions tree-map)
-  (let* ((y (vector-length tree-map))
+(define-type matrix (forall (a) (vector-of (vector-of a))))
+(: matrix-dimensions (matrix --> . ((list fixnum fixnum))))
+(define (matrix-dimensions matrix)
+  (let* ((y (vector-length matrix))
          (x (if (< y 1) 0
-                (vector-length (vector-ref tree-map 0)))))
+                (vector-length (vector-ref matrix 0)))))
     (list x y)))
 
 (define-type square (list position position position position))
-(: make-square (position integer --> . (square)))
-(define (make-square p side)
-  (list p
-        (pos+ p (pos 0 side))
-        (pos+ p (pos side 0))
-        (pos+ p (pos side side))))
+(: make-square (position integer #!optional integer --> . (square)))
+(define (make-square p side-1 . side-2)
+  (let* ((t (optional side-2 0))
+         (s side-1)
+         (p1 p)
+         (p2 (pos+ p1 (pos s t)))
+         (p3 (pos+ p2 (pos (* -1 t) s)))
+         (p4 (pos+ p3 (pos (* -1 s) (* -1 t)))))
+  (list p1 p2 p3 p4)))
 
 (: tree-square? (tree-map square --> . (boolean)))
 (define (tree-square? tree-map square)
   (foldr (lambda (p acc) (and (tree-at? tree-map p) acc)) #t square))
 
-(: tree-squares-for-pos (tree-map position --> . ((list-of square))))
+(define-type square-finder (tree-map position --> . ((list-of square))))
+
+(: tree-squares-for-pos square-finder)
 (define (tree-squares-for-pos tree-map pos)
   (if (< (vector-length tree-map) 1) '()
       (let* ((x (pos-x pos))
              (y (pos-y pos))
-             (dim (tree-map-dimensions tree-map))
+             (dim (matrix-dimensions tree-map))
              (dx (- (first dim) x))
              (dy (- (second dim) y))
              (side (min dx dy))
@@ -71,24 +79,42 @@
         (filter (lambda (s) (tree-square? tree-map s))
                         potential-squares))))
 
+(: rotated-tree-squares-for-pos square-finder)
+(define (rotated-tree-squares-for-pos tree-map pos)
+  (if (< (vector-length tree-map) 1) '()
+      (let* ((x (pos-x pos))
+             (y (pos-y pos))
+             (dim (matrix-dimensions tree-map))
+             (dx (- (first dim) x))
+             (dy (- (second dim) y))
+             (side (max dx dy))
+             (range-1 (iota side 1))
+             (range-2 (iota (+ side 1)))
+             (combinations (map (lambda (s1)
+                                  (map (lambda (s2)
+                                         (make-square pos s1 s2))
+                                       range-1))
+                                range-2))
+             (potential-squares (foldr append '() combinations)))
+        (filter (lambda (s) (tree-square? tree-map s))
+                        potential-squares))))
 
-(: count-squares-for-pos (tree-map position --> . (integer)))
-(define (count-squares-for-pos tree-map pos)
-  (length (tree-squares-for-pos tree-map pos)))
+(: count-squares-for-pos (tree-map position square-finder --> . (integer)))
+(define (count-squares-for-pos tree-map pos square-finder)
+  (length (square-finder tree-map pos)))
 
 (: get-all-positions (tree-map --> . ((list-of position))))
 (define (get-all-positions tree-map)
-   (let ((dimensions (tree-map-dimensions tree-map)))
+   (let ((dim (matrix-dimensions tree-map)))
      (flatten
-      (map
-       (lambda (y)
-         (map (lambda (x) (pos x y)) (iota (second dimensions))))
-       (iota (first dimensions))))))
+      (map (lambda (y)
+             (map (lambda (x) (pos x y)) (iota (second dim))))
+       (iota (first dim))))))
 
-(: count-all-squares (tree-map --> . (integer)))
-(define (count-all-squares tree-map)
+(: count-all-squares (tree-map square-finder --> . (integer)))
+(define (count-all-squares tree-map square-finder)
   (let ((positions (get-all-positions tree-map))
-        (count (lambda (p) (count-squares-for-pos tree-map p))))
+        (count (lambda (p) (count-squares-for-pos tree-map p square-finder))))
     (apply + (map count positions))))
 
 
@@ -96,6 +122,10 @@
 (test #t (equal? (pos 1 2) (pos 1 2)))
 (test #f (equal? (pos 1 1) (pos 1 2)))
 (test (pos 1 2) (pos+ (pos 0 0) (pos 1 2)))
+
+(test '((1 0) (4 1) (3 4) (0 3)) (map position->list (make-square (pos 1 0) 3 1)))
+(test '((2 0) (4 2) (2 4) (0 2)) (map position->list (make-square (pos 2 0) 2 2)))
+(test '((4 0) (6 4) (2 6) (0 2)) (map position->list (make-square (pos 4 0) 2 4)))
 
 (test #f (tree-at? #() (pos 1 2)))
 (test #f (tree-at? #(#()) (pos 1 2)))
@@ -114,13 +144,13 @@
 (test #f (tree-square? #(#(#t #f #t) #(#f #f #f) #(#t #f #t)) (make-square (pos 1 1) 1)))
 (test #t (tree-square? #(#(#f #f #t) #(#f #t #t) #(#t #t #t)) (make-square (pos 1 1) 1)))
 
-(test 0 (count-squares-for-pos #() (pos 1 2)))
-(test 0 (count-squares-for-pos #(#(#f)) (pos 0 0)))
-(test 0 (count-squares-for-pos #(#(#t)) (pos 0 0)))
-(test 1 (count-squares-for-pos #(#(#t #t) #(#t #t)) (pos 0 0)))
-(test 2 (count-squares-for-pos #(#(#t #t #t) #(#t #t #t) #(#t #t #t)) (pos 0 0)))
-(test 1 (count-squares-for-pos #(#(#t #t #t) #(#f #f #f) #(#t #t #t)) (pos 0 0)))
-(test 0 (count-squares-for-pos #(#(#t #t #t) #(#f #f #f) #(#f #t #t)) (pos 0 0)))
+(test 0 (count-squares-for-pos #() (pos 1 2) tree-squares-for-pos))
+(test 0 (count-squares-for-pos #(#(#f)) (pos 0 0) tree-squares-for-pos))
+(test 0 (count-squares-for-pos #(#(#t)) (pos 0 0) tree-squares-for-pos))
+(test 1 (count-squares-for-pos #(#(#t #t) #(#t #t)) (pos 0 0) tree-squares-for-pos))
+(test 2 (count-squares-for-pos #(#(#t #t #t) #(#t #t #t) #(#t #t #t)) (pos 0 0) tree-squares-for-pos))
+(test 1 (count-squares-for-pos #(#(#t #t #t) #(#f #f #f) #(#t #t #t)) (pos 0 0) tree-squares-for-pos))
+(test 0 (count-squares-for-pos #(#(#t #t #t) #(#f #f #f) #(#f #t #t)) (pos 0 0) tree-squares-for-pos))
 
 (define sample-1 '("#...#" "....." "....." "....." "#...#"))
 (define sample-2 '("#.###" ".##.#" "##.##" ".#.#." ".##.#"))
@@ -128,18 +158,36 @@
 (define sample-4 '("#..#" ".##." ".##." "#..#"))
 (define sample-10 '("#####" "#####" "#####" "#####" "#####"))
 
-(test 1 (count-all-squares (read-tree-map sample-1)))
-(test 1 (count-all-squares (read-tree-map sample-2)))
-(test 1 (count-all-squares (read-tree-map sample-3)))
-(test 2 (count-all-squares (read-tree-map sample-4)))
-(test 30 (count-all-squares (read-tree-map sample-10)))
+(test 1 (count-all-squares (read-tree-map sample-1) tree-squares-for-pos))
+(test 1 (count-all-squares (read-tree-map sample-2) tree-squares-for-pos))
+(test 1 (count-all-squares (read-tree-map sample-3) tree-squares-for-pos))
+(test 2 (count-all-squares (read-tree-map sample-4) tree-squares-for-pos))
+(test 30 (count-all-squares (read-tree-map sample-10) tree-squares-for-pos))
+
+(define sample-5 '(".#..." "....#" "....." "#...." "...#."))
+(define sample-6 '("#.###" ".##.#" "##.##" ".#.#." ".##.#"))
+(define sample-7 '("#..#..#" "......." "......." "#..#..#" "......." "......." "#..#..#"))
+(define sample-8 '("..#...." "....#.." ".#....#" "...#..." "#....#." "..#...." "....#.."))
+(define sample-9 '("#######" "#######" "#######" "#######" "#######" "#######" "#######"))
+(test 1 (count-all-squares (read-tree-map sample-1) rotated-tree-squares-for-pos))
+(test 1 (count-all-squares (read-tree-map sample-5) rotated-tree-squares-for-pos))
+(test 5 (count-all-squares (read-tree-map sample-6) rotated-tree-squares-for-pos))
+(test 6 (count-all-squares (read-tree-map sample-7) rotated-tree-squares-for-pos))
+(test 6 (count-all-squares (read-tree-map sample-8) rotated-tree-squares-for-pos))
+(test 196 (count-all-squares (read-tree-map sample-9) rotated-tree-squares-for-pos))
 
 
 ;;; Puzzle ;;;
 (define puzzle-input (read-tree-map (read-lines)))
-(define (get-answer-1) (count-all-squares puzzle-input))
+(define (get-answer-1) (count-all-squares puzzle-input tree-squares-for-pos))
+(define (get-answer-2) (count-all-squares puzzle-input rotated-tree-squares-for-pos))
 
 (newline)
 (display "Part 1: ")
 (display (get-answer-1))
+(newline)
+
+(newline)
+(display "Part 2: ")
+(display (get-answer-2))
 (newline)
