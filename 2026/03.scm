@@ -6,8 +6,12 @@
   (x pos-x)
   (y pos-y))
 
-;; helpers for debugging and tests
 (define-type position (struct position))
+(: pos (fixnum fixnum --> . (position)))
+(: pos-x (position --> . (fixnum)))
+(: pos-y (position --> . (fixnum)))
+
+;; helpers for debugging and tests
 (: position->string (position --> . (string)))
 (define (position->string pos)
   (string-append "pos(" (number->string (pos-x pos)) "," (number->string (pos-y pos)) ")"))
@@ -49,7 +53,7 @@
     (list x y)))
 
 (define-type square (list position position position position))
-(: make-square (position integer #!optional integer --> . (square)))
+(: make-square (position fixnum #!optional fixnum --> . (square)))
 (define (make-square p side-1 . side-2)
   (let* ((t (optional side-2 0))
          (s side-1)
@@ -90,14 +94,11 @@
              (side (max dx dy))
              (range-1 (iota side 1))
              (range-2 (iota (+ side 1)))
-             (combinations (map (lambda (s1)
-                                  (map (lambda (s2)
-                                         (make-square pos s1 s2))
-                                       range-1))
-                                range-2))
-             (potential-squares (foldr append '() combinations)))
-        (filter (lambda (s) (tree-square? tree-map s))
-                        potential-squares))))
+             (keep? (lambda (s1 s2) (tree-square? tree-map (make-square pos s1 s2))))
+             (squares (map (lambda (s1)
+                             (filter identity (map (lambda (s2) (keep? s1 s2)) range-1)))
+                           range-2)))
+        (concatenate squares))))
 
 (: count-squares-for-pos (tree-map position square-finder --> . (integer)))
 (define (count-squares-for-pos tree-map pos square-finder)
