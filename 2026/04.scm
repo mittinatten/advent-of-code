@@ -1,8 +1,8 @@
 (import test (chicken io) srfi-1 (scheme base))
 (import srfi-13) ; string library
-(import streams (streams derived) (streams utils)) ; streams
+(import streams)
 
-(: fill-with-pattern (string integer --> . (string)))
+(: fill-with-pattern (string fixnum --> . (string)))
 (define (fill-with-pattern pattern length)
   (do ((result "" (string-append result pattern)))
       ((> (string-length result) length)
@@ -20,14 +20,16 @@
 (: wildcard (char --> . (boolean)))
 (define (wildcard? c) (equal? c #\?))
 
+(: compare (char char --> . (boolean)))
+(define (compare-instructions c1 c2)
+  (if (wildcard? c1) #t (char=? c1 c2)))
+
 (: match-with-fragment (string string --> . (boolean)))
 (define (match-with-fragment fragment attempt)
-  (let ((compare (lambda (c1 c2)
-                   (if (wildcard? c1) #t (char=? c1 c2)))))
-    (if (not (= (string-length fragment) (string-length attempt))) #f
-        (every
-         identity
-         (map compare (string->list fragment) (string->list attempt))))))
+  (if (not (= (string-length fragment) (string-length attempt))) #f
+      (every
+       identity
+       (map compare-instructions (string->list fragment) (string->list attempt)))))
 
 (test-group "match-with-fragment"
             (test #t (match-with-fragment "" ""))
@@ -38,34 +40,89 @@
             (test #t (match-with-fragment "a?" "ab"))
             (test #t (match-with-fragment "???b??a" "abababa")))
 
-(: correct-instruction? (string string --> . (boolean)))
-(define (correct-instruction? fragment instr)
-  (if (string-null? instr) #f
+(: valid-instruction? (string (or string boolean) --> . (boolean)))
+(define (valid-instruction? fragment instr)
+  (if (or (not instr) (string-null? instr)) #f
       (let ((attempt (fill-with-pattern instr (string-length fragment))))
         (match-with-fragment fragment attempt))))
 
-(: alphabet (list-of string))
-(define alphabet (string->list "roygbv"))
+(: fragment-chunks (string fixnum --> . ((list-of string))))
+(define (fragment-chunks fragment length)
+  (unfold
+   (lambda (c) (= (string-length c) 0))
+   (lambda (f) (if (< (string-length f) length) (string-pad-right f length #\?) (string-take f length)))
+   (lambda (f) (string-drop f (min length (string-length f))))
+   fragment))
 
-;; stream of all strings made from the alphabet
-(define suggestions
-  (stream-cons
-   ""
-   (apply stream-merge
-          (lambda (s1 s2) (< (string-length s1) (string-length s2)))
-          (map
-           (lambda (c)
-             (stream-map (lambda (s) (string-append s (string c))) suggestions))
-           alphabet))))
+(test-group "fragment-chunks"
+            (test '("ab") (fragment-chunks "ab" 2))
+            (test '("a" "b") (fragment-chunks "ab" 1))
+            (test '("ab" "c?") (fragment-chunks "abc" 2))
+            (test '("ab" "cd") (fragment-chunks "abcd" 2)))
+
+(: merge-chunks ((or string boolean) (or string boolean) --> . ((or string boolean))))
+(define (merge-chunks prev next)
+  (if (or (not prev) (not next)) #f
+      (let ((merged
+             (map
+              (lambda (p n)
+                (cond
+                 ((wildcard? p) n)
+                 ((wildcard? n) p)
+                 ((char=? p n) p)
+                 (else #f)))
+              (string->list prev)
+              (string->list next))))
+        (if (every char? merged) (list->string merged)
+            #f))))
+
+(test-group "merge-chunks"
+            (test #f (merge-chunks #f "a"))
+            (test #f (merge-chunks "a" "b"))
+            (test "a" (merge-chunks "a" "a"))
+            (test "a" (merge-chunks "?" "a"))
+            (test "a" (merge-chunks "a" "?"))
+            (test "ab" (merge-chunks "a?" "?b"))
+            (test #f (merge-chunks "a?c" "b?c")))
+
+(: fold-chunks ((list-of string) --> . ((or string boolean))))
+(define (fold-chunks chunks)
+  (fold merge-chunks (car chunks) (cdr chunks)))
+
+(test-group "fold-chunks"
+            (test "a" (fold-chunks '("a")))
+            (test "a" (fold-chunks '("a" "a")))
+            (test "a" (fold-chunks '("a" "a" "?")))
+            (test "aa" (fold-chunks '("aa" "?a")))
+            (test "aa" (fold-chunks '("?a" "a?")))
+            (test "?a" (fold-chunks '("?a" "?a"))))
+
+
+(: generate-instruction (string fixnum --> . (string)))
+(define (generate-instruction fragment length)
+  (let* ((chunks (fragment-chunks fragment length))
+         (instr (fold-chunks chunks)))
+    (if (not instr) instr
+        (string-map
+         (lambda (c) (if (wildcard? c) #\r c))
+         instr))))
+
+(test-group "generate-instruction"
+            (test "a" (generate-instruction "aa?" 1))
+            (test "aa" (generate-instruction "aa?" 2))
+            (test "aar" (generate-instruction "aa?" 3))
+            (test "vr" (generate-instruction "?rv" 2))
+            (test "abc" (generate-instruction "ab?abc" 3)))
 
 
 (: search (string --> . (string)))
 (define (search fragment)
-  ;; brute-force search over all instruction permutations
   (stream-car
    (stream-drop-while
-    (lambda (s) (not (correct-instruction? fragment s)))
-    suggestions)))
+    (lambda (instr) (not (valid-instruction? fragment instr)))
+    (stream-map
+     (lambda (l) (generate-instruction fragment l))
+     (list->stream (iota (string-length fragment) 1))))))
 
 (define (sum-instruction-lengths fragments)
   (foldr + 0 (map (lambda (f) (string-length (search f))) fragments)))
@@ -88,9 +145,7 @@
 
 (define sample-2 '("rro???g?g?????r???????g???yy?v?o???vb?g???y??v?or????r?o????????r??v?r"))
 
-;; Event the sample takes too long with the brute force method
-;(test 16 (sum-instruction-lengths sample-2))
-
+(test 16 (sum-instruction-lengths sample-2))
 
 (define puzzle-input (read-lines))
 
@@ -99,10 +154,9 @@
 (display (sum-instruction-lengths puzzle-input))
 (newline)
 
-;(define part-2-input (list (foldr string-append "" puzzle-input)))
+(define part-2-input (list (foldr string-append "" puzzle-input)))
 
-;; this should work, but prohibitively heavy (exponential in input size)
-;(newline)
-;(display "Part 2: ")
-;(display (sum-instruction-lengths part-2-input))
-;(newline)
+(newline)
+(display "Part 2: ")
+(display (sum-instruction-lengths part-2-input))
+(newline)
