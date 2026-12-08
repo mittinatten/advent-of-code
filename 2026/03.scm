@@ -93,11 +93,14 @@
              (dy (- (second dim) y))
              (side (max dx dy))
              (range-1 (iota side 1))
-             (range-2 (iota (+ side 1)))
+             (range-2 (iota (+ (min side x) 1)))
              (keep? (lambda (s1 s2) (tree-square? tree-map (make-square pos s1 s2))))
              (squares (map (lambda (s1)
-                             (filter identity (map (lambda (s2) (keep? s1 s2)) range-1)))
-                           range-2)))
+                             (filter identity
+                                     (map (lambda (s2) (keep? s1 s2))
+                                          (filter (lambda (s2) (<= (+ s2 s1) dy))
+                                                  range-2))))
+                           range-1)))
         (concatenate squares))))
 
 (: count-squares-for-pos (tree-map position square-finder --> . (integer)))
