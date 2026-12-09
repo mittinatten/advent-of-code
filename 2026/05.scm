@@ -1,4 +1,10 @@
-(import test srfi-1 (scheme base) (chicken string) srfi-113 srfi-128 (sequences utils))
+(import test srfi-1
+        (scheme base)
+        (chicken string)
+        (chicken number-vector)
+        srfi-113
+        srfi-128
+        (sequences utils))
 
 (define-type button
   (or (list 'insert integer)
@@ -94,12 +100,57 @@
 
 (test 0 (sum-button-outputs '()))
 
+(define max-number 10000)
+
+;; includes mutations
+(define (sum-button-outputs-2 buttons max-depth)
+  (letrec*
+      ((values (make-u8vector max-number 0)) ;; state
+       (range (iota max-number))
+       (can-press
+        (lambda (button i)
+          (or (= i 0)
+              (= (u8vector-ref values i) 1))))
+       (press
+        (lambda (button i)
+          (let ((v (press-button i button)))
+            (and (< v max-number)
+                 (u8vector-set! values v 1)))))
+       (try-all-buttons
+        (lambda (depth)
+          (if (> depth max-depth) values
+              (begin
+                (for-each
+                 (lambda (button)
+                   (for-each
+                    (lambda (i)
+                      (and (can-press button i)
+                           (press button i)))
+                    range))
+                 buttons)
+                (try-all-buttons (+ depth 1)))))))
+    (try-all-buttons 0)
+    (foldr
+     (lambda (i sum)
+       (if (= 1 (u8vector-ref values i)) (+ i sum) sum))
+     0
+     range)))
+
+(test 0 (sum-button-outputs-2 '() 1))
+(test (+ 1 11 111 1111) (sum-button-outputs-2 '((insert 1)) 4))
+
 (define sample "[9] [*9] [/2] [1->9] [oct] [bksp]")
 (test 4268 (sum-button-outputs (get-buttons sample)))
+(test 35332647 (sum-button-outputs-2 (get-buttons sample) 6))
 
 (define puzzle-input "[*5] [6] [0->9] [/3] [1->9] [bksp] [oct] [*6] [7]")
 
 (newline)
 (display "Part 1: ")
 (display (sum-button-outputs (get-buttons puzzle-input)))
+(newline)
+
+(newline)
+(display "Part 2: ")
+(display (sum-button-outputs-2 (get-buttons puzzle-input) 6))
 (newline)
